@@ -165,6 +165,20 @@ struct AppScanner {
             let isDirectory = (try? resolved.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
             guard isDirectory else { continue }
 
+            // Updaters stage the incoming version in a hidden sibling of the
+            // app while they swap bundles (/Applications/.WorkBuddy.app.installing.<ver>/,
+            // Sparkle's .SparkleTemp-<uuid>/). Scanning it surfaced a second
+            // copy with the same bundle ids, which demoted every affected app
+            // from `bundle:` to `path:` ids — the layout then treated that as
+            // an uninstall plus a fresh install, pushing updated apps to the
+            // end of the grid and leaving an empty folder tile behind once
+            // the updater removed the directory.
+            //
+            // "Hidden" means dot-prefixed only. The Finder hidden flag must
+            // NOT be consulted here: /Applications/Safari.app is a symlink
+            // that carries it, and skipping it would make Safari vanish.
+            guard !entry.lastPathComponent.hasPrefix(".") else { continue }
+
             if entry.pathExtension == "app" {
                 if let record = record(for: entry, now: now) {
                     collected.append(record)

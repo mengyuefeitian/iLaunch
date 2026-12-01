@@ -54,13 +54,18 @@ struct LayoutStore {
         enforcePageCapacity()
     }
 
-    mutating func appendNewApps(_ appIDs: [String]) {
-        var existing = Set(layout.pages.flatMap { page in
+    /// Every app id placed on a page or inside a folder.
+    var placedAppIDs: Set<String> {
+        Set(layout.pages.flatMap { page in
             page.compactMap { item -> String? in
                 if case .app(let id) = item { return id }
                 return nil
             }
         }).union(layout.folders.flatMap(\.items))
+    }
+
+    mutating func appendNewApps(_ appIDs: [String]) {
+        var existing = placedAppIDs
 
         let capacity = max(1, layout.effectivePageCapacity)
         for appID in appIDs where !existing.contains(appID) && !layout.hiddenAppIDs.contains(appID) {
@@ -365,20 +370,64 @@ struct LayoutStore {
         layout.folders[fi].updatedAt = Date()
     }
 
-    /// Removes page items and folder members whose app id is no longer present
-    /// in the latest scan, so uninstalled apps don't leave blank cells or dead
-    /// references behind.
-    mutating func pruneApps(notIn validIDs: Set<String>) {
+    /// How long an app that vanished from a scan keeps its slot before it is
+    /// really pruned — see `pruneApps(notIn:now:grace:)`.
+    static let missingAppGrace: TimeInterval = 60 * 60
+
+    /// Removes page items and folder members whose app id has been missing
+    /// from every scan for longer than `grace`, so uninstalled apps don't
+    /// leave blank cells or dead references behind.
+    ///
+    /// A single miss is not enough. Updaters briefly remove an app's bundle
+    /// while swapping in the new version, and a scan that happened to run in
+    /// that window pruned the app right away — the next scan then met it as
+    /// a brand-new install and appended it to the end of the grid. Instead
+    /// the id keeps its slot (invisibly: the index already marks the record
+    /// missing, and `visiblePages` filters it out) until it has been gone
+    /// for `grace`. Nothing visible changes while it is away; it just
+    /// reappears where it was. Returns the ids that were pruned.
+    @discardableResult
+    mutating func pruneApps(
+        notIn validIDs: Set<String>,
+        now: Date = Date(),
+        grace: TimeInterval = LayoutStore.missingAppGrace
+    ) -> Set<String> {
+        let gone = placedAppIDs.subtracting(validIDs)
+
+        for id in gone where layout.missingSince[id] == nil {
+            layout.missingSince[id] = now
+        }
+        // Dropped out some other way (trash, hide, folder dissolve) or back.
+        let missing = Set(layout.missingSince.keys)
+        for id in missing where !gone.contains(id) {
+            layout.missingSince.removeValue(forKey: id)
+        }
+
+        let expired = gone.filter { id in
+            guard let since = layout.missingSince[id] else { return false }
+            return now.timeIntervalSince(since) >= grace
+        }
+        guard !expired.isEmpty else { return [] }
+        removePlacedApps(expired)
+        removeEmptyTrailingPages()
+        return expired
+    }
+
+    /// Takes the apps out of every page and folder member list and forgets
+    /// their missing-slot bookkeeping.
+    private mutating func removePlacedApps(_ appIDs: Set<String>) {
         for pageIndex in layout.pages.indices {
             layout.pages[pageIndex].removeAll { item in
-                if case .app(let id) = item { return !validIDs.contains(id) }
+                if case .app(let id) = item { return appIDs.contains(id) }
                 return false
             }
         }
         for folderIndex in layout.folders.indices {
-            layout.folders[folderIndex].items.removeAll { !validIDs.contains($0) }
+            layout.folders[folderIndex].items.removeAll { appIDs.contains($0) }
         }
-        removeEmptyTrailingPages()
+        for id in appIDs {
+            layout.missingSince.removeValue(forKey: id)
+        }
     }
 
     mutating func moveItem(id: String, toPage page: Int, index: Int) {
@@ -433,6 +482,7 @@ struct LayoutStore {
         for folderIndex in layout.folders.indices {
             layout.folders[folderIndex].items.removeAll { $0 == appID }
         }
+        layout.missingSince.removeValue(forKey: appID)
         removeEmptyTrailingPages()
     }
 
@@ -506,7 +556,15 @@ struct LayoutStore {
 
     /// Flattens every page (preserving order) and re-chunks with 2×2 occupancy
     /// so no page needs more than `grid.rows` visual rows (or cell capacity).
+    ///
+    /// Apps currently away under the missing-slot grace period are invisible
+    /// anyway, so packing them would only punch holes in the dense grid the
+    /// user is asking for — tidy ends their grace period instead.
     mutating func compactPages() {
+        let missing = Set(layout.missingSince.keys)
+        if !missing.isEmpty {
+            removePlacedApps(missing)
+        }
         let columns = max(1, layout.grid.columns)
         let maxRows = max(1, layout.grid.rows)
         let capacity = max(1, layout.effectivePageCapacity)
@@ -676,13 +734,20 @@ struct LayoutStore {
     /// replaced by the remaining app at the folder's grid position.
     /// Called during bootstrap to clean up historical leftovers and after
     /// any operation that removes apps from folders.
+    ///
+    /// Directory-backed folders are included. A directory the scan still
+    /// groups arrives here with all of its (two or more) members from
+    /// `syncDirectoryFolders`, so it is never depleted; one that dropped to
+    /// a single app or vanished entirely (an updater's staging directory,
+    /// removed once the update finished) would otherwise linger as an empty
+    /// tile the scanner never syncs again. Dissolving does not remember the
+    /// directory as dissolved, so if it regains several apps the scanner
+    /// groups it again.
     mutating func dissolveEmptyFolders() {
         var changed = false
         // Iterate in reverse so removals don't shift indices.
         for folderIndex in layout.folders.indices.reversed() {
             let folder = layout.folders[folderIndex]
-            // Skip directory-backed folders (managed by the scanner).
-            if folder.id.hasPrefix("dir:") { continue }
             guard folder.items.count <= 1 else { continue }
 
             // Locate the folder tile on the grid.

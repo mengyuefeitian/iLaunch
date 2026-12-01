@@ -298,7 +298,9 @@ final class LaunchpadViewModel {
         layoutStore.layout.pages.contains { !$0.isEmpty } || !layoutStore.layout.folders.isEmpty
     }
 
-    func applyScanResult(_ result: ScanResult) {
+    /// Applies one scan. `now` drives the missing-slot grace period
+    /// (`LayoutStore.pruneApps`); tests pass a future time to expire it.
+    func applyScanResult(_ result: ScanResult, now: Date = Date()) {
         // AppScanner reports directories it failed to enumerate (a
         // moved/locked directory, an unmounted volume, a transient glitch
         // around a reinstall) instead of silently pretending they're empty.
@@ -322,19 +324,30 @@ final class LaunchpadViewModel {
         appIndex.merge(scanResults: result.records)
         layoutStore.syncDirectoryFolders(result.directoryFolders)
 
+        // An app that merely vanished from this scan keeps its slot for a
+        // grace period (updaters remove the bundle while swapping versions);
+        // only ids missing for longer are really pruned.
         let validIDs = Set(result.records.map(\.id))
         let folderMembersBeforePrune = Dictionary(
             uniqueKeysWithValues: layoutStore.layout.folders.map { ($0.id, $0.items) }
         )
-        layoutStore.pruneApps(notIn: validIDs)
+        let prunedIDs = layoutStore.pruneApps(notIn: validIDs, now: now)
         let prunedFromFolders = folderMembersBeforePrune.compactMapValues { items -> [String]? in
-            let removed = items.filter { !validIDs.contains($0) }
+            let removed = items.filter { prunedIDs.contains($0) }
             return removed.isEmpty ? nil : removed
         }
         if !prunedFromFolders.isEmpty {
             let summary = prunedFromFolders.map { "\($0.key): \($0.value.joined(separator: ", "))" }
                 .joined(separator: "; ")
-            DiagLog.write("applyScanResult: pruneApps removed app id(s) not found in this scan's \(validIDs.count) record(s) — \(summary)")
+            DiagLog.write("applyScanResult: pruneApps removed app id(s) missing past the grace period (scan: \(validIDs.count) record(s)) — \(summary)")
+        }
+        let prunedFromPages = prunedIDs.subtracting(prunedFromFolders.values.flatMap { $0 })
+        if !prunedFromPages.isEmpty {
+            DiagLog.write("applyScanResult: pruneApps removed \(prunedFromPages.count) page app id(s) missing past the grace period — \(prunedFromPages.sorted().joined(separator: ", "))")
+        }
+        let held = layoutStore.layout.missingSince.keys.sorted()
+        if !held.isEmpty {
+            DiagLog.write("applyScanResult: \(held.count) app id(s) absent from this scan keep their slot until the grace period ends — \(held.joined(separator: ", "))")
         }
 
         // Collect Apple's own apps into the managed "Apple" folder before adding
@@ -355,7 +368,8 @@ final class LaunchpadViewModel {
         layoutStore.appendNewApps(topLevelIDs)
 
         // Clean up folders that have been depleted (0 or 1 members) —
-        // removes historical empty folders and dissolves single-app folders.
+        // removes historical empty folders and dissolves single-app folders,
+        // including directory folders whose directory the scan no longer groups.
         layoutStore.dissolveEmptyFolders()
     }
 

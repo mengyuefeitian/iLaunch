@@ -174,6 +174,31 @@ private func makeSyntheticApp(named name: String, bundleID: String, in directory
     """.data(using: .utf8)!.write(to: contents.appendingPathComponent("Info.plist"))
 }
 
+/// Regression test: updaters (WorkBuddy, Sparkle, …) stage the incoming
+/// version in a hidden sibling of the app while they swap bundles
+/// (`/Applications/.WorkBuddy.app.installing.<ver>/`). The top-level
+/// `contentsOfDirectory` listed it, so a scan during an update saw two
+/// copies of every bundle id and demoted each from `bundle:` to `path:`
+/// ids. The layout treated that as an uninstall plus a fresh install and
+/// pushed the updated app to the end of the grid — and the staging
+/// directory, once grouped as a folder, stayed behind as an empty tile.
+@Test func scannerIgnoresHiddenUpdaterStagingDirectory() throws {
+    let root = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    try makeSyntheticApp(named: "WorkBuddy", bundleID: "com.example.WorkBuddy", in: root)
+    let staging = root.appendingPathComponent(".WorkBuddy.app.installing.5.8.2.41111488", isDirectory: true)
+    try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+    try makeSyntheticApp(named: "WorkBuddy", bundleID: "com.example.WorkBuddy", in: staging)
+    try makeSyntheticApp(named: "Helper", bundleID: "com.example.WorkBuddy.helper", in: staging)
+
+    let scanner = AppScanner(finderNameProvider: { _ in nil })
+    let result = scanner.scanAll(directories: [root])
+
+    #expect(result.records.map(\.id) == ["bundle:com.example.WorkBuddy"])
+    #expect(result.directoryFolders.isEmpty, "the staging directory must not become a folder")
+}
+
 /// Creates a temp directory containing one synthetic `.app` bundle whose
 /// `CFBundleName` can differ from the file name.
 private func makeSyntheticApp(name: String, bundleName: String) throws -> URL {
@@ -217,6 +242,37 @@ private func makeSyntheticApp(name: String, bundleName: String) throws -> URL {
     #expect(records.first?.name == "Example")
     // Path stays under the scanned directory (not the symlink target).
     #expect(records.first?.path.hasSuffix("\(scanned.lastPathComponent)/Example.app") == true)
+}
+
+/// Regression test: the hidden-entry skip must be about dot-prefixed names,
+/// not the Finder hidden flag. /Applications/Safari.app is a symlink that
+/// carries the `hidden` flag so Finder shows Safari only once; an
+/// `isHidden`-based skip made Safari vanish from the launcher.
+@Test func scannerFollowsSymlinkedAppThatCarriesTheFinderHiddenFlag() throws {
+    let outside = try makeSyntheticApp(name: "Safari", bundleName: "Safari")
+    let scanned = FileManager.default.temporaryDirectory
+        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: scanned, withIntermediateDirectories: true)
+    defer {
+        try? FileManager.default.removeItem(at: scanned)
+        try? FileManager.default.removeItem(at: outside)
+    }
+    let link = scanned.appendingPathComponent("Safari.app")
+    try FileManager.default.createSymbolicLink(
+        at: link,
+        withDestinationURL: outside.appendingPathComponent("Safari.app")
+    )
+    // UF_HIDDEN on the link itself (not its target), like /Applications/Safari.app.
+    guard lchflags(link.path, 0x8000) == 0 else {
+        Issue.record("could not set the hidden flag on the symlink")
+        return
+    }
+    #expect(try link.resourceValues(forKeys: [.isHiddenKey]).isHidden == true, "precondition: the link must read as hidden")
+
+    let scanner = AppScanner(finderNameProvider: { _ in nil })
+    let records = scanner.scan(directories: [scanned], now: Date(timeIntervalSince1970: 20))
+
+    #expect(records.map(\.id) == ["bundle:com.example.Safari"])
 }
 
 @Test func scannerFollowsSymlinkedFolderOfApps() throws {
