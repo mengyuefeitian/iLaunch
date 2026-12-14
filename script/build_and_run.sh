@@ -10,7 +10,7 @@ fi
 MODE="${1:-run}"
 APP_NAME="iLaunch"
 BUNDLE_ID="com.ilaunch.iLaunch"
-MIN_SYSTEM_VERSION="14.0"
+MIN_SYSTEM_VERSION="15.0"
 
 # Stable self-signed identity (see docs/codesigning.md). Ad-hoc signing (`-`)
 # gives every build a new cdhash-based designated requirement, which makes
@@ -91,9 +91,9 @@ cat >"$INFO_PLIST" <<PLIST
   <key>CFBundleName</key>
   <string>$APP_NAME</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.14.2</string>
+  <string>1.14.3</string>
   <key>CFBundleVersion</key>
-  <string>1.14.2</string>
+  <string>1.14.3</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>LSMinimumSystemVersion</key>

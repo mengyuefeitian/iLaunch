@@ -1,3 +1,8 @@
+## 1.14.3 - 2026-12-14
+
+### Fixes
+- The app and update feed now declare the real minimum system, macOS 15.0 (they said 14.0, where the app cannot launch).
+
 ## 1.14.2 - 2026-12-14
 
 ### Features
