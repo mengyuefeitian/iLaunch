@@ -1,21 +1,50 @@
 import AppKit
 import Carbon
 
+/// The Carbon calls `GlobalHotKeyManager` makes, injectable so tests never
+/// register a real global hotkey.
+struct HotKeySystem {
+    var register: (_ keyCode: UInt32, _ modifiers: UInt32, _ id: EventHotKeyID) -> (status: OSStatus, ref: EventHotKeyRef?)
+    var unregister: (EventHotKeyRef) -> Void
+
+    static var carbon: HotKeySystem {
+        HotKeySystem(
+            register: { keyCode, modifiers, id in
+                var ref: EventHotKeyRef?
+                let status = RegisterEventHotKey(keyCode, modifiers, id, GetApplicationEventTarget(), 0, &ref)
+                return (status, ref)
+            },
+            unregister: { UnregisterEventHotKey($0) }
+        )
+    }
+}
+
 /// Registers a system-wide hot key using the
 /// Carbon RegisterEventHotKey API, which works globally WITHOUT requiring
 /// accessibility permission — unlike NSEvent.addGlobalMonitorForEvents.
 final class GlobalHotKeyManager: @unchecked Sendable {
     private let onToggle: () -> Void
     private var hotKeyRef: EventHotKeyRef?
+    private var registeredKeyCode: UInt32?
     private var eventHandlerRef: EventHandlerRef?
     private var currentKeyCode: UInt32 = UInt32(kVK_Space)
     private var currentModifiers: UInt32 = UInt32(optionKey)
     private var nextHotKeyID: UInt32 = 1
-    private let f4Mapping = F4KeyMapping()
+    private let f4Mapping: F4KeyMapping
+    private let system: HotKeySystem
+    private let standardFunctionKeys: () -> Bool
     private(set) var usesFnF4 = false
 
-    init(onToggle: @escaping () -> Void) {
+    init(
+        onToggle: @escaping () -> Void,
+        f4Mapping: F4KeyMapping = F4KeyMapping(),
+        system: HotKeySystem = .carbon,
+        standardFunctionKeys: @escaping () -> Bool = { F4KeyMapping.standardFunctionKeys }
+    ) {
         self.onToggle = onToggle
+        self.f4Mapping = f4Mapping
+        self.system = system
+        self.standardFunctionKeys = standardFunctionKeys
     }
 
     /// Installs the Carbon event handler (once) and registers the initial
@@ -81,6 +110,7 @@ final class GlobalHotKeyManager: @unchecked Sendable {
                 // Hop to main; overlay activation must not race Carbon's own
                 // event unwind (that was stealing key focus back).
                 DispatchQueue.main.async {
+                    DiagLog.write("hotkey: fired keycode=\(manager.registeredKeyCode.map(String.init) ?? "none")")
                     manager.onToggle()
                 }
                 return noErr
@@ -94,21 +124,12 @@ final class GlobalHotKeyManager: @unchecked Sendable {
     @discardableResult
     private func register(keyCode: UInt32, modifiers: UInt32, refreshF4: Bool = false) -> Bool {
         if keyCode == UInt32(kVK_F4), modifiers == 0 {
-            if refreshF4 {
-                let standard = F4KeyMapping.standardFunctionKeys
-                let selectedCode = standard ? UInt32(kVK_F20) : keyCode
-                guard registerCarbon(keyCode: selectedCode, modifiers: 0) else { return false }
-                guard f4Mapping.apply(standardFunctionKeys: standard, refresh: true) else {
-                    unregisterCurrent()
-                    return false
-                }
-                usesFnF4 = standard
-                return true
-            }
+            if refreshF4 { return bindF4() }
             if usesFnF4 { return registerCarbon(keyCode: UInt32(kVK_F20), modifiers: 0) }
-            let standard = F4KeyMapping.standardFunctionKeys
+            let standard = standardFunctionKeys()
+            logF4Request(refresh: false, standard: standard)
             if standard, registerCarbon(keyCode: UInt32(kVK_F20), modifiers: 0) {
-                if f4Mapping.apply(standardFunctionKeys: true) {
+                if f4Mapping.apply(standardFunctionKeys: true) == .applied {
                     usesFnF4 = true
                     return true
                 }
@@ -121,27 +142,53 @@ final class GlobalHotKeyManager: @unchecked Sendable {
         return registerCarbon(keyCode: keyCode, modifiers: modifiers)
     }
 
+    /// "Force bind F4": registers the key the current mode needs, then remaps
+    /// the Apple keyboard to it. Without an Apple keyboard nothing gets
+    /// remapped, so F4 itself is registered.
+    private func bindF4() -> Bool {
+        let standard = standardFunctionKeys()
+        logF4Request(refresh: true, standard: standard)
+        let selectedCode = standard ? UInt32(kVK_F20) : UInt32(kVK_F4)
+        guard registerCarbon(keyCode: selectedCode, modifiers: 0) else { return false }
+        switch f4Mapping.apply(standardFunctionKeys: standard, refresh: true) {
+        case .applied:
+            usesFnF4 = standard
+            return true
+        case .noAppleKeyboard:
+            if selectedCode != UInt32(kVK_F4) {
+                unregisterCurrent()
+                guard registerCarbon(keyCode: UInt32(kVK_F4), modifiers: 0) else { return false }
+            }
+            usesFnF4 = false
+            return true
+        case .failed:
+            unregisterCurrent()
+            return false
+        }
+    }
+
+    private func logF4Request(refresh: Bool, standard: Bool) {
+        let global = UserDefaults.standard.persistentDomain(forName: UserDefaults.globalDomain)
+        let fnState = global?["com.apple.keyboard.fnState"].map { "\($0)" } ?? "unset"
+        DiagLog.write("f4: bind requested refresh=\(refresh) fnState=\(fnState) standardFunctionKeys=\(standard)")
+    }
+
     private func registerCarbon(keyCode: UInt32, modifiers: UInt32) -> Bool {
         nextHotKeyID += 1
         let hotKeyID = EventHotKeyID(signature: 0x494E4350, id: nextHotKeyID) // "INCP"
-        var ref: EventHotKeyRef?
-        let status = RegisterEventHotKey(
-            keyCode,
-            modifiers,
-            hotKeyID,
-            GetApplicationEventTarget(),
-            0,
-            &ref
-        )
+        let (status, ref) = system.register(keyCode, modifiers, hotKeyID)
+        DiagLog.write("hotkey: register keycode=\(keyCode) modifiers=\(modifiers) status=\(status)")
         guard status == noErr, let ref else { return false }
         hotKeyRef = ref
+        registeredKeyCode = keyCode
         return true
     }
 
     private func unregisterCurrent() {
         if let ref = hotKeyRef {
-            UnregisterEventHotKey(ref)
+            system.unregister(ref)
             hotKeyRef = nil
+            registeredKeyCode = nil
         }
     }
 
@@ -169,7 +216,7 @@ final class GlobalHotKeyManager: @unchecked Sendable {
     }
 
     deinit {
-        if let ref = hotKeyRef { UnregisterEventHotKey(ref) }
+        if let ref = hotKeyRef { system.unregister(ref) }
         if let handler = eventHandlerRef { RemoveEventHandler(handler) }
     }
 }

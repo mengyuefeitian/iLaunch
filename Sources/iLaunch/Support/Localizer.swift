@@ -341,6 +341,9 @@ struct Localizer {
 
         // Launch settings
         "settings.hotKey": "グローバルショートカット",
+        "settings.hotKeyForceF4": "F4を強制的に割り当てる",
+        "settings.hotKeyF4Bound": "F4ショートカットを復元しました。",
+        "settings.hotKeyF4Failed": "F4を割り当てられませんでした。キーボードと他のショートカットツールを確認してください。",
         "settings.hotKeyPressKeys": "キーを押してください…",
         "settings.hotKeyNeedsModifier": "修飾キー（⌘⌥⌃⇧）を1つ以上押してください",
         "settings.hotKeyEscReserved": "Escはオーバーレイを閉じるために予約されています",
@@ -465,6 +468,9 @@ struct Localizer {
 
         // Launch settings
         "settings.hotKey": "글로벌 단축키",
+        "settings.hotKeyForceF4": "F4 강제 지정",
+        "settings.hotKeyF4Bound": "F4 단축키를 복원했습니다.",
+        "settings.hotKeyF4Failed": "F4를 지정할 수 없습니다. 키보드와 다른 단축키 도구를 확인하세요.",
         "settings.hotKeyPressKeys": "키를 누르세요…",
         "settings.hotKeyNeedsModifier": "수정 키(⌘⌥⌃⇧)를 하나 이상 눌러야 합니다",
         "settings.hotKeyEscReserved": "Esc는 오버레이를 닫는 데 예약되어 있습니다",
@@ -589,6 +595,9 @@ struct Localizer {
 
         // Launch settings
         "settings.hotKey": "Глобальное сочетание клавиш",
+        "settings.hotKeyForceF4": "Принудительно назначить F4",
+        "settings.hotKeyF4Bound": "Сочетание F4 восстановлено.",
+        "settings.hotKeyF4Failed": "Не удалось назначить F4. Проверьте клавиатуру и другие программы для горячих клавиш.",
         "settings.hotKeyPressKeys": "Нажмите клавиши…",
         "settings.hotKeyNeedsModifier": "Удерживайте хотя бы одну клавишу-модификатор (⌘⌥⌃⇧)",
         "settings.hotKeyEscReserved": "Esc зарезервирован для закрытия окна",

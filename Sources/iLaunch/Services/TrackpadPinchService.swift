@@ -51,18 +51,27 @@ final class TrackpadPinchService: @unchecked Sendable {
     private var framework: UnsafeMutableRawPointer?
     private var unregister: MTUnregisterContactFrameCallbackFunc?
     private var stopDevice: MTDeviceStopFunc?
+    private let retry = PinchDeviceRetry()
     private let onPinch: @MainActor @Sendable (PinchDirection) -> Void
 
     init(onPinch: @escaping @MainActor @Sendable (PinchDirection) -> Void) {
         self.onPinch = onPinch
     }
 
+    /// Keeps looking for a multitouch device until one appears or `stop()`.
     func start() {
-        guard devices.isEmpty else { return }
+        retry.start { [weak self] isRetry in
+            self?.attach(isRetry: isRetry) ?? false
+        }
+    }
+
+    /// Returns true when no device was found and the lookup should be retried.
+    private func attach(isRetry: Bool) -> Bool {
+        guard devices.isEmpty else { return false }
         let path = "/System/Library/PrivateFrameworks/MultitouchSupport.framework/MultitouchSupport"
         guard let handle = framework ?? dlopen(path, RTLD_NOW) else {
             DiagLog.write("pinch: MultitouchSupport unavailable")
-            return
+            return false
         }
         framework = handle
         func symbol<T>(_ name: String, _ type: T.Type) -> T? {
@@ -73,10 +82,13 @@ final class TrackpadPinchService: @unchecked Sendable {
               let register = symbol("MTRegisterContactFrameCallback", MTRegisterContactFrameCallbackFunc.self),
               let unregister = symbol("MTUnregisterContactFrameCallback", MTUnregisterContactFrameCallbackFunc.self),
               let startDevice = symbol("MTDeviceStart", MTDeviceStartFunc.self),
-              let stopDevice = symbol("MTDeviceStop", MTDeviceStopFunc.self),
-              let list = create()?.takeRetainedValue() else {
-            DiagLog.write("pinch: required symbols or device list unavailable")
-            return
+              let stopDevice = symbol("MTDeviceStop", MTDeviceStopFunc.self) else {
+            DiagLog.write("pinch: required symbols unavailable")
+            return false
+        }
+        guard let list = create()?.takeRetainedValue(), CFArrayGetCount(list) > 0 else {
+            if !isRetry { DiagLog.write("pinch: no multitouch device found, retrying until one appears") }
+            return true
         }
         self.unregister = unregister
         self.stopDevice = stopDevice
@@ -93,9 +105,11 @@ final class TrackpadPinchService: @unchecked Sendable {
             startDevice(device, 0)
         }
         DiagLog.write("pinch: listening on \(devices.count) multitouch device(s)")
+        return false
     }
 
     func stop() {
+        retry.cancel()
         Self.callbackLock.lock()
         if Self.active === self { Self.active = nil }
         detectors.removeAll()

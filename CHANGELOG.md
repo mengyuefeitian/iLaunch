@@ -1,3 +1,12 @@
+## 1.14.2 - 2026-12-14
+
+### Features
+- Built-in five-finger gestures, no third-party tool needed: pinch to open iLaunch, spread to close it or show the desktop. Before using them, turn off both "Apps" and "Show Desktop" in System Settings > Trackpad > More Gestures, otherwise the system responds at the same time. The gestures can be turned off in Settings > General > Animation. Thanks to @MarchiSteve.
+- New installs use F4 as the global shortcut. Settings > General > Startup > "Force bind F4" remaps the Spotlight key on Apple keyboards to open iLaunch. Existing users keep their current shortcut.
+- F1–F20 can be recorded as a shortcut on their own; other keys need a modifier.
+- The launcher now opens over full-screen apps and closes when you switch desktops.
+- Smoother folder and page-flip animations, asynchronous app launching, and improved dragging across pages, search with folders and Settings window focus.
+
 ## 1.13.3 - 2026-12-01
 
 ### Fixes

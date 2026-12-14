@@ -8,8 +8,19 @@ import Carbon
 /// Carbon registration) so this part is unit-testable without touching any
 /// system API.
 enum HotKeyCapture {
-    static func isValid(keyCode: UInt32) -> Bool {
-        keyCode != UInt32(kVK_Escape)
+    /// Carbon's F-key codes are not contiguous, so they are listed one by one.
+    private static let functionKeyLabels: [Int: String] = [
+        kVK_F1: "F1", kVK_F2: "F2", kVK_F3: "F3", kVK_F4: "F4", kVK_F5: "F5",
+        kVK_F6: "F6", kVK_F7: "F7", kVK_F8: "F8", kVK_F9: "F9", kVK_F10: "F10",
+        kVK_F11: "F11", kVK_F12: "F12", kVK_F13: "F13", kVK_F14: "F14", kVK_F15: "F15",
+        kVK_F16: "F16", kVK_F17: "F17", kVK_F18: "F18", kVK_F19: "F19", kVK_F20: "F20"
+    ]
+
+    /// A global hotkey swallows its key system-wide, so without a modifier
+    /// only F1–F20 are allowed. Esc is reserved for closing the overlay.
+    static func isValid(keyCode: UInt32, modifiers: UInt32) -> Bool {
+        guard keyCode != UInt32(kVK_Escape) else { return false }
+        return modifiers != 0 || functionKeyLabels[Int(keyCode)] != nil
     }
 
     /// Translates AppKit's modifier flags (captured from the recording
@@ -51,12 +62,9 @@ enum HotKeyCapture {
             kVK_LeftArrow: "←",
             kVK_RightArrow: "→",
             kVK_UpArrow: "↑",
-            kVK_DownArrow: "↓",
-            kVK_F1: "F1", kVK_F2: "F2", kVK_F3: "F3", kVK_F4: "F4",
-            kVK_F5: "F5", kVK_F6: "F6", kVK_F7: "F7", kVK_F8: "F8",
-            kVK_F9: "F9", kVK_F10: "F10", kVK_F11: "F11", kVK_F12: "F12"
+            kVK_DownArrow: "↓"
         ]
-        if let label = special[Int(keyCode)] { return label }
+        if let label = functionKeyLabels[Int(keyCode)] ?? special[Int(keyCode)] { return label }
         return layoutLabel(for: keyCode) ?? "Key\(keyCode)"
     }
 

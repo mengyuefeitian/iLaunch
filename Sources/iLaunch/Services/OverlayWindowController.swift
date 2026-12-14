@@ -72,6 +72,9 @@ final class OverlayWindowController {
     /// just under the Dock's window level). Observed only in that mode so
     /// we can get out of the way without stealing focus back.
     private var resignActiveObserver: NSObjectProtocol?
+    /// Same purpose, for sessions where we never became the active app (the
+    /// nonactivating panel opened by hotkey/gesture), so we can't resign it.
+    private var appActivationObserver: NSObjectProtocol?
     private var screenParametersObserver: NSObjectProtocol?
     private var activeSpaceObserver: NSObjectProtocol?
 
@@ -304,12 +307,31 @@ final class OverlayWindowController {
                 self?.hide(reactivatePrevious: false)
             }
         }
+        appActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            let activatedPID = (note.userInfo?[NSWorkspace.applicationUserInfoKey]
+                as? NSRunningApplication)?.processIdentifier
+            guard OverlayPresentation.shouldDismiss(
+                activatedPID: activatedPID,
+                ownPID: ProcessInfo.processInfo.processIdentifier
+            ) else { return }
+            MainActor.assumeIsolated {
+                self?.hide(reactivatePrevious: false)
+            }
+        }
     }
 
     private func removeResignActiveObserver() {
         if let observer = resignActiveObserver {
             NotificationCenter.default.removeObserver(observer)
             resignActiveObserver = nil
+        }
+        if let observer = appActivationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            appActivationObserver = nil
         }
     }
 

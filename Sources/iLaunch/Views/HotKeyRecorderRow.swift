@@ -135,8 +135,9 @@ struct HotKeyRecorderRow: View {
             ? UInt32(kVK_F4) : UInt32(event.keyCode)
         let candidateModifiers = HotKeyCapture.carbonModifiers(from: event.modifierFlags)
 
-        guard HotKeyCapture.isValid(keyCode: candidateKeyCode) else {
-            errorMessage = Localizer.t("settings.hotKeyEscReserved")
+        guard HotKeyCapture.isValid(keyCode: candidateKeyCode, modifiers: candidateModifiers) else {
+            errorMessage = Localizer.t(candidateKeyCode == UInt32(kVK_Escape)
+                ? "settings.hotKeyEscReserved" : "settings.hotKeyNeedsModifier")
             stopRecording()
             return
         }

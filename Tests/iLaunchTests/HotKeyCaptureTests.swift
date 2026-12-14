@@ -3,17 +3,38 @@ import Carbon
 import Testing
 @testable import iLaunch
 
-@Test func acceptsSingleKeys() {
-    #expect(HotKeyCapture.isValid(keyCode: UInt32(kVK_ANSI_K)))
-    #expect(HotKeyCapture.isValid(keyCode: UInt32(kVK_F4)))
+private let functionKeyCodes = [
+    kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7, kVK_F8, kVK_F9, kVK_F10,
+    kVK_F11, kVK_F12, kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20,
+]
+
+@Test func acceptsBareFunctionKeys() {
+    for keyCode in functionKeyCodes {
+        #expect(HotKeyCapture.isValid(keyCode: UInt32(keyCode), modifiers: 0), "keyCode \(keyCode)")
+    }
 }
 
-@Test func reservesEscape() {
-    #expect(!HotKeyCapture.isValid(keyCode: UInt32(kVK_Escape)))
+@Test func rejectsOtherKeysWithoutAModifier() {
+    for keyCode in [kVK_ANSI_K, kVK_Space, kVK_Return, kVK_Tab, kVK_LeftArrow] {
+        #expect(!HotKeyCapture.isValid(keyCode: UInt32(keyCode), modifiers: 0), "keyCode \(keyCode)")
+    }
 }
 
-@Test func acceptsOptionSpace() {
-    #expect(HotKeyCapture.isValid(keyCode: UInt32(kVK_Space)))
+@Test func reservesEscapeWithAndWithoutModifiers() {
+    #expect(!HotKeyCapture.isValid(keyCode: UInt32(kVK_Escape), modifiers: 0))
+    #expect(!HotKeyCapture.isValid(keyCode: UInt32(kVK_Escape), modifiers: UInt32(cmdKey)))
+}
+
+@Test func acceptsAnyOtherKeyWithAModifier() {
+    #expect(HotKeyCapture.isValid(keyCode: UInt32(kVK_Space), modifiers: UInt32(optionKey)))
+    #expect(HotKeyCapture.isValid(keyCode: UInt32(kVK_ANSI_K), modifiers: UInt32(cmdKey)))
+}
+
+@Test func labelsExtendedFunctionKeys() {
+    let extended = [kVK_F13, kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19, kVK_F20]
+    for (index, keyCode) in extended.enumerated() {
+        #expect(HotKeyCapture.displayString(keyCode: UInt32(keyCode), modifiers: 0) == "F\(13 + index)")
+    }
 }
 
 @Test func translatesCommandAndOptionModifierFlags() {

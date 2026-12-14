@@ -20,4 +20,10 @@ enum OverlayPresentation {
     static func presentationOptions(coverDock: Bool) -> NSApplication.PresentationOptions {
         coverDock ? [] : [.autoHideMenuBar]
     }
+
+    /// Whether an app activation should dismiss the Dock-visible overlay.
+    static func shouldDismiss(activatedPID: pid_t?, ownPID: pid_t) -> Bool {
+        guard let activatedPID else { return false }
+        return activatedPID != ownPID
+    }
 }

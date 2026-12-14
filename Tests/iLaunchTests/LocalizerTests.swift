@@ -50,3 +50,26 @@ import Testing
         }
     }
 }
+
+@MainActor
+@Test func shortcutAndGestureStringsExistInEveryLanguageTable() {
+    let tables = [
+        "en": Localizer.enStrings,
+        "zh": Localizer.zhStrings,
+        "ja": Localizer.jaStrings,
+        "ko": Localizer.koStrings,
+        "ru": Localizer.ruStrings,
+    ]
+    let keys = [
+        "settings.hotKeyForceF4",
+        "settings.hotKeyF4Bound",
+        "settings.hotKeyF4Failed",
+        "settings.fiveFingerGestures",
+    ]
+
+    for (language, table) in tables {
+        for key in keys {
+            #expect(table[key] != nil, "\(language) is missing \(key)")
+        }
+    }
+}
