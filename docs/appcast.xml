@@ -7,6 +7,18 @@
     <language>en</language>
 
     <item>
+      <title>Version 1.13.3</title>
+      <pubDate>Tue, 01 Dec 2026 12:10:10 +0800</pubDate>
+      <sparkle:version>1.13.3</sparkle:version>
+      <sparkle:shortVersionString>1.13.3</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <enclosure
+        url="https://github.com/mengyuefeitian/iLaunch/releases/download/v1.13.3/iLaunch-1.13.3-local.dmg"
+        type="application/octet-stream"
+        sparkle:edSignature="cOredahqhnm5GWIm3RHIpBI+X6L9huzKzBl85CQGd3ZE85CB1WV7XvaeA/QL0aB0AeI/Qud6gNsEQsE41Rt4Bw==" length="6280810" />
+    </item>
+
+    <item>
       <title>Version 1.13.2</title>
       <pubDate>Mon, 02 Nov 2026 20:22:31 +0800</pubDate>
       <sparkle:version>1.13.2</sparkle:version>

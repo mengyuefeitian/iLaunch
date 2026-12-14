@@ -20,6 +20,13 @@ struct LaunchpadLayout: Codable, Equatable {
     /// Directory-backed folders the user dissolved; syncs must
     /// not re-create them.
     var dissolvedFolderIDs: Set<String> = []
+    /// App ids that vanished from the latest scan but still hold their slot,
+    /// mapped to the moment they were first noticed missing. Updaters briefly
+    /// remove a bundle while swapping in the new version; pruning on the
+    /// first miss and re-appending on return pushed updated apps to the end
+    /// of the grid. Cleared when the app comes back or its grace period ends
+    /// — see `LayoutStore.pruneApps(notIn:now:grace:)`.
+    var missingSince: [String: Date] = [:]
 
     var effectivePageCapacity: Int {
         pageCapacity ?? max(1, grid.columns * grid.rows)
@@ -35,7 +42,7 @@ struct LaunchpadLayout: Codable, Equatable {
     )
 
     private enum CodingKeys: String, CodingKey {
-        case pages, folders, hiddenAppIDs, grid, pageCapacity, enlargedFolderIDs, dissolvedFolderIDs
+        case pages, folders, hiddenAppIDs, grid, pageCapacity, enlargedFolderIDs, dissolvedFolderIDs, missingSince
     }
 
     init(pages: [[LaunchpadItem]], folders: [LaunchpadFolder], hiddenAppIDs: Set<String>, grid: Grid, pageCapacity: Int? = nil, enlargedFolderIDs: Set<String> = []) {
@@ -56,5 +63,6 @@ struct LaunchpadLayout: Codable, Equatable {
         pageCapacity = try c.decodeIfPresent(Int.self, forKey: .pageCapacity)
         enlargedFolderIDs = try c.decodeIfPresent(Set<String>.self, forKey: .enlargedFolderIDs) ?? []
         dissolvedFolderIDs = try c.decodeIfPresent(Set<String>.self, forKey: .dissolvedFolderIDs) ?? []
+        missingSince = try c.decodeIfPresent([String: Date].self, forKey: .missingSince) ?? [:]
     }
 }

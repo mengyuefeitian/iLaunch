@@ -125,15 +125,115 @@ import Testing
     #expect(store.layout.folders[0].name == "New")
 }
 
-@Test func pruneAppsRemovesStaleItems() {
+/// Regression test: an app missing from a single scan (an updater removes
+/// the bundle while swapping in the new version) used to be pruned at once,
+/// so the next scan met it as a brand-new install and appended it to the
+/// end. It now keeps its page slot and folder membership for a grace period.
+@Test func pruneAppsKeepsSlotForAppMissingFromOneScan() {
     var store = LayoutStore(layout: .init(
         pages: [[.app("a"), .app("gone"), .folder("folder:1")]],
+        folders: [makeFolder("folder:1", ["x", "gone-too"])],
+        hiddenAppIDs: [],
+        grid: .init(columns: 7, rows: 5, iconSize: 72)
+    ))
+    let t0 = Date(timeIntervalSince1970: 1_000)
+    #expect(store.pruneApps(notIn: ["a", "x"], now: t0).isEmpty)
+    #expect(store.layout.pages[0] == [.app("a"), .app("gone"), .folder("folder:1")])
+    #expect(store.layout.folders[0].items == ["x", "gone-too"])
+    #expect(store.layout.missingSince == ["gone": t0, "gone-too": t0])
+
+    // Back within the grace period: still where the user put it, and the
+    // scan's "new app" pass has nothing to append.
+    store.appendNewApps(["a", "gone", "x", "gone-too"])
+    #expect(store.pruneApps(notIn: ["a", "x", "gone", "gone-too"], now: t0.addingTimeInterval(60)).isEmpty)
+    #expect(store.layout.pages[0] == [.app("a"), .app("gone"), .folder("folder:1")])
+    #expect(store.layout.folders[0].items == ["x", "gone-too"])
+    #expect(store.layout.missingSince.isEmpty)
+}
+
+@Test func pruneAppsRemovesItemsMissingPastGrace() {
+    var store = LayoutStore(layout: .init(
+        pages: [[.app("a"), .app("gone"), .folder("folder:1")]],
+        folders: [makeFolder("folder:1", ["x", "gone-too"])],
+        hiddenAppIDs: [],
+        grid: .init(columns: 7, rows: 5, iconSize: 72)
+    ))
+    let t0 = Date(timeIntervalSince1970: 1_000)
+    _ = store.pruneApps(notIn: ["a", "x"], now: t0)
+    #expect(store.pruneApps(notIn: ["a", "x"], now: t0.addingTimeInterval(LayoutStore.missingAppGrace - 1)).isEmpty)
+    #expect(store.layout.pages[0] == [.app("a"), .app("gone"), .folder("folder:1")])
+
+    // Really uninstalled: now it is really pruned.
+    let pruned = store.pruneApps(notIn: ["a", "x"], now: t0.addingTimeInterval(LayoutStore.missingAppGrace))
+    #expect(pruned == ["gone", "gone-too"])
+    #expect(store.layout.pages[0] == [.app("a"), .folder("folder:1")])
+    #expect(store.layout.folders[0].items == ["x"])
+    #expect(store.layout.missingSince.isEmpty)
+}
+
+@Test func missingSlotBookkeepingSurvivesSaveAndLoad() throws {
+    var layout = LaunchpadLayout(
+        pages: [[.app("gone")]],
+        folders: [],
+        hiddenAppIDs: [],
+        grid: .init(columns: 7, rows: 5, iconSize: 72)
+    )
+    layout.missingSince = ["gone": Date(timeIntervalSince1970: 1_700_000_000)]
+    let data = try JSONEncoder.iLaunch.encode(layout)
+    #expect(try JSONDecoder.iLaunch.decode(LaunchpadLayout.self, from: data) == layout)
+}
+
+@Test func tidyGridEndsGracePeriodForMissingApps() {
+    var store = LayoutStore(layout: .init(
+        pages: [[.app("a"), .app("gone"), .app("b")]],
         folders: [],
         hiddenAppIDs: [],
         grid: .init(columns: 7, rows: 5, iconSize: 72)
     ))
-    store.pruneApps(notIn: ["a"])
-    #expect(store.layout.pages[0] == [.app("a"), .folder("folder:1")])
+    _ = store.pruneApps(notIn: ["a", "b"], now: Date(timeIntervalSince1970: 1_000))
+    store.compactPages()
+    #expect(store.layout.pages == [[.app("a"), .app("b")]])
+    #expect(store.layout.missingSince.isEmpty)
+}
+
+@Test func trashingAppClearsItsMissingSlot() {
+    var store = LayoutStore(layout: .init(
+        pages: [[.app("a"), .app("gone")]],
+        folders: [],
+        hiddenAppIDs: [],
+        grid: .init(columns: 7, rows: 5, iconSize: 72)
+    ))
+    _ = store.pruneApps(notIn: ["a"], now: Date(timeIntervalSince1970: 1_000))
+    store.removeAppEverywhere("gone")
+    #expect(store.layout.pages == [[.app("a")]])
+    #expect(store.layout.missingSince.isEmpty)
+}
+
+/// Regression test: an updater's staging directory, grouped as a folder by
+/// an older scan and then removed by the updater, lingered forever as an
+/// empty tile — `dissolveEmptyFolders` skipped every directory folder and
+/// the scanner never synced that directory again.
+@Test func emptyDirectoryFolderIsDissolvedInsteadOfLingering() {
+    var store = dissolveStore(
+        pages: [[.app("x"), .folder("dir:/Applications/.App.installing.1"), .app("y")]],
+        folders: [makeFolder("dir:/Applications/.App.installing.1", [])],
+        columns: 6
+    )
+    store.dissolveEmptyFolders()
+    #expect(store.layout.folders.isEmpty)
+    #expect(store.layout.pages == [[.app("x"), .app("y")]])
+    #expect(store.layout.dissolvedFolderIDs.isEmpty, "a vanished directory is not a user choice to dissolve it")
+}
+
+@Test func depletedDirectoryFolderReturnsLastAppToGrid() {
+    var store = dissolveStore(
+        pages: [[.app("x"), .folder("dir:py"), .app("y")]],
+        folders: [makeFolder("dir:py", ["a"])],
+        columns: 6
+    )
+    store.dissolveEmptyFolders()
+    #expect(store.layout.folders.isEmpty)
+    #expect(store.layout.pages == [[.app("x"), .app("a"), .app("y")]])
 }
 
 @Test func syncDirectoryFoldersGroupsMemberApps() {

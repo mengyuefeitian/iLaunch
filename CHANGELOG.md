@@ -1,3 +1,10 @@
+## 1.13.3 - 2026-12-01
+
+### Fixes
+- Updating an app no longer moves it to the end of the grid. An updater briefly removes the app's bundle while swapping in the new version, and a scan that ran in that window treated the app as uninstalled — then as a fresh install on the next scan. An app that was already in the layout now keeps its position and reappears there; only apps the layout has never seen are added at the end.
+- Hidden updater staging folders (such as `.WorkBuddy.app.installing.…`) are no longer scanned, and an empty folder tile left behind by one is removed automatically.
+
+
 ## 1.13.2 - 2026-11-02
 
 ### Features

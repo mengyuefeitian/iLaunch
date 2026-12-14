@@ -590,6 +590,105 @@ import Testing
     try? FileManager.default.removeItem(at: scanDir)
 }
 
+/// Regression test: updating an app moved it to the end of the grid. The
+/// updater removes the bundle while swapping in the new version, so a scan
+/// in that window pruned the app and the next scan appended it as a new
+/// install. An app that was already placed must return where it was; only
+/// apps the layout has never seen go to the end.
+@MainActor @Test func appMissingDuringUpdateKeepsItsPositionWhenItReturns() async throws {
+    let scanDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("test-scan-\(UUID().uuidString)")
+    try makeBundle(in: scanDir, name: "AppA", bundleID: "com.example.AppA")
+    try makeBundle(in: scanDir, name: "AppB", bundleID: "com.example.AppB")
+    try makeBundle(in: scanDir, name: "AppC", bundleID: "com.example.AppC")
+
+    let layoutURL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("test-layout-\(UUID().uuidString).json")
+    let persistence = LayoutPersistenceStore(fileStore: JSONFileStore<LaunchpadLayout>(url: layoutURL))
+    var preferences = UserPreferences.default
+    preferences.scanDirectories = [scanDir.path]
+    let preferencesURL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("test-prefs-\(UUID().uuidString).json")
+    let preferencesStore = PreferencesStore(fileStore: JSONFileStore<UserPreferences>(url: preferencesURL))
+    try preferencesStore.save(preferences)
+
+    let viewModel = LaunchpadViewModel(
+        preferencesStore: preferencesStore,
+        layoutPersistence: persistence
+    )
+    let a = "bundle:com.example.AppA", b = "bundle:com.example.AppB", c = "bundle:com.example.AppC"
+    await viewModel.bootstrapScan()
+    #expect(viewModel.visiblePages.flatMap { $0 }.map(\.id) == [a, b, c])
+
+    // Mid-update: AppB's bundle is gone while the updater swaps it.
+    try FileManager.default.removeItem(at: scanDir.appendingPathComponent("AppB.app"))
+    await viewModel.bootstrapScan()
+    #expect(viewModel.visiblePages.flatMap { $0 }.map(\.id) == [a, c], "the tile hides while the app is away")
+    let held = try JSONDecoder.iLaunch.decode(LaunchpadLayout.self, from: Data(contentsOf: layoutURL))
+    #expect(held.pages.flatMap { $0 } == [.app(a), .app(b), .app(c)], "the slot is kept, and persisted, across the update")
+
+    // Update finished: AppB is back.
+    try makeBundle(in: scanDir, name: "AppB", bundleID: "com.example.AppB")
+    await viewModel.bootstrapScan()
+    #expect(viewModel.visiblePages.flatMap { $0 }.map(\.id) == [a, b, c], "the updated app returns to its position, not the end")
+
+    // A genuinely new install still goes to the end.
+    try makeBundle(in: scanDir, name: "AppD", bundleID: "com.example.AppD")
+    await viewModel.bootstrapScan()
+    #expect(viewModel.visiblePages.flatMap { $0 }.map(\.id) == [a, b, c, "bundle:com.example.AppD"])
+
+    try? FileManager.default.removeItem(at: layoutURL)
+    try? FileManager.default.removeItem(at: preferencesURL)
+    try? FileManager.default.removeItem(at: scanDir)
+}
+
+/// Regression test: an updater's staging directory (`.App.installing.<ver>/`)
+/// that an older scan grouped as a folder lingered as an empty tile forever
+/// after the updater removed it — nothing ever dissolved a directory folder.
+@MainActor @Test func bootstrapDissolvesDirectoryFolderTheScanNoLongerFinds() async throws {
+    let scanDir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("test-scan-\(UUID().uuidString)")
+    try makeBundle(in: scanDir, name: "AppA", bundleID: "com.example.AppA")
+
+    let ghost = "dir:/Applications/.AppA.installing.1"
+    let stale = LaunchpadLayout(
+        pages: [[.app("bundle:com.example.AppA"), .folder(ghost)]],
+        folders: [LaunchpadFolder(
+            id: ghost, name: ".AppA.installing.1", items: [],
+            createdAt: Date(timeIntervalSince1970: 1), updatedAt: Date(timeIntervalSince1970: 1)
+        )],
+        hiddenAppIDs: [],
+        grid: .init(columns: 7, rows: 4, iconSize: 72),
+        pageCapacity: 28
+    )
+    let layoutURL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("test-layout-\(UUID().uuidString).json")
+    let persistence = LayoutPersistenceStore(fileStore: JSONFileStore<LaunchpadLayout>(url: layoutURL))
+    persistence.save(stale)
+
+    var preferences = UserPreferences.default
+    preferences.scanDirectories = [scanDir.path]
+    let preferencesURL = FileManager.default.temporaryDirectory
+        .appendingPathComponent("test-prefs-\(UUID().uuidString).json")
+    let preferencesStore = PreferencesStore(fileStore: JSONFileStore<UserPreferences>(url: preferencesURL))
+    try preferencesStore.save(preferences)
+
+    let viewModel = LaunchpadViewModel(
+        preferencesStore: preferencesStore,
+        layoutPersistence: persistence
+    )
+    await viewModel.bootstrapScan()
+
+    #expect(viewModel.visiblePages.flatMap { $0 }.map(\.id) == ["bundle:com.example.AppA"])
+    let saved = try JSONDecoder.iLaunch.decode(LaunchpadLayout.self, from: Data(contentsOf: layoutURL))
+    #expect(saved.folders.isEmpty)
+    #expect(saved.pages.flatMap { $0 } == [.app("bundle:com.example.AppA")])
+
+    try? FileManager.default.removeItem(at: layoutURL)
+    try? FileManager.default.removeItem(at: preferencesURL)
+    try? FileManager.default.removeItem(at: scanDir)
+}
+
 @MainActor @Test func bootstrapRescanKeepsDraggedOutAppleAppOnGrid() async throws {
     let scanDir = FileManager.default.temporaryDirectory
         .appendingPathComponent("test-scan-\(UUID().uuidString)")
